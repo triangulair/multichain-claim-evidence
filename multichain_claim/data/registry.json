@@ -1,0 +1,73 @@
+{
+  "fantom": {
+    "chain_id": 250,
+    "head_tag": "latest",
+    "rpc": ["https://rpcapi.fantom.network", "https://1rpc.io/ftm"],
+    "explorer": "https://ftmscan.com",
+    "blocks": {
+      "D1": {"number": 65226333, "timestamp": 1688667033, "hash": "0x000362b700000144da757db8c0f59be0b539ca9455f355e0154aa4f865088a1c"},
+      "COMMENCEMENT": {"number": 108191056, "timestamp": 1744502397, "hash": "0x00052aea00001628f4b3b1cf084c006ed7eb2eeb74d154b34cefd904d23b28be"},
+      "WUO": {"number": 109399299, "timestamp": 1746748799, "hash": "0x0005308e000005a576b98749c7926f4f2b9f619868bfb09ca3cc5f416f351bab"}
+    },
+    "contracts": [
+      {"role": "bridge_token", "address": "0x04068DA6C83AFCFA0e13ba15A6696662335D5B75", "symbol": "USDC", "decimals": 6, "underlying": "USDC"},
+      {"role": "bridge_token", "address": "0x049d68029688eAbF473097a2fC38ef61633A3C7A", "symbol": "fUSDT", "decimals": 6, "underlying": "USDT"},
+      {"role": "bridge_token", "address": "0x8D11eC38a3EB5E956B052f67Da8Bdc9bef8Abf3E", "symbol": "DAI", "decimals": 18, "underlying": "DAI"},
+      {"role": "bridge_token", "address": "0x74b23882a30290451A17c44f4F05243b6b58C76d", "symbol": "WETH", "decimals": 18, "underlying": "ETH"},
+      {"role": "bridge_token", "address": "0x321162Cd933E2Be498Cd2267a90534A804051b11", "symbol": "BTC", "decimals": 8, "underlying": "WBTC"},
+      {"role": "router_v6", "address": "0xC10Ef9F491C9B59f936957026020C321651ac078"},
+      {"role": "router_v7", "address": "0x1633D66Ca91cE4D81F63Ea047B7B19Beb92dF7f3"},
+      {"role": "mpc_vault", "address": "0xC564EE9f21Ed8A2d8E7e76c085740d5e4c5FaFbE"}
+    ]
+  },
+  "ethereum": {
+    "chain_id": 1,
+    "head_tag": "finalized",
+    "rpc": ["https://eth.drpc.org", "https://ethereum.publicnode.com", "https://1rpc.io/eth"],
+    "explorer": "https://etherscan.io",
+    "blocks": {
+      "D1": {"number": 17636490, "timestamp": 1688667023, "hash": "0xe05cd060b346a1412e2f160d764e3b075c0d8637c4ace429767f1c86220f53a6"},
+      "COMMENCEMENT": {"number": 22256323, "timestamp": 1744502387, "hash": "0xfe833d87fcc775fea0cd100e6b77ff4e0c279566dcd3c5c89d1f4fbd73a6ab4e"},
+      "WUO": {"number": 22442219, "timestamp": 1746748799, "hash": "0xbbe1104b5acac7a39f81d7044a4f4ae250857b19dd2d4d3bfc505329a352d0f0"}
+    },
+    "contracts": [
+      {"role": "router_v4", "address": "0x6b7a87899490EcE95443e979cA9485CBE7E71522"},
+      {"role": "router_v6", "address": "0x765277EebeCA2e31912C9946eAe1021199B39C61"},
+      {"role": "router_v6", "address": "0x7782046601e7b9B05cA55A3899780CE6EE6B8B2B"},
+      {"role": "router_v7", "address": "0x1633D66Ca91cE4D81F63Ea047B7B19Beb92dF7f3"},
+      {"role": "mpc_vault", "address": "0xC564EE9f21Ed8A2d8E7e76c085740d5e4c5FaFbE"}
+    ]
+  },
+  "arbitrum": {
+    "chain_id": 42161,
+    "head_tag": "finalized",
+    "rpc": ["https://arb1.arbitrum.io/rpc"],
+    "explorer": "https://arbiscan.io",
+    "blocks": {},
+    "contracts": [{"role": "router_v7", "address": "0x1633D66Ca91cE4D81F63Ea047B7B19Beb92dF7f3"}]
+  },
+  "optimism": {
+    "chain_id": 10,
+    "head_tag": "finalized",
+    "rpc": ["https://mainnet.optimism.io"],
+    "explorer": "https://optimistic.etherscan.io",
+    "blocks": {},
+    "contracts": [{"role": "router_v7", "address": "0x1633D66Ca91cE4D81F63Ea047B7B19Beb92dF7f3"}]
+  },
+  "polygon": {
+    "chain_id": 137,
+    "head_tag": "latest",
+    "rpc": ["https://1rpc.io/matic"],
+    "explorer": "https://polygonscan.com",
+    "blocks": {},
+    "contracts": [{"role": "router_v7", "address": "0x1633D66Ca91cE4D81F63Ea047B7B19Beb92dF7f3"}]
+  },
+  "bsc": {
+    "chain_id": 56,
+    "head_tag": "latest",
+    "rpc": ["https://bsc-dataseed.binance.org"],
+    "explorer": "https://bscscan.com",
+    "blocks": {},
+    "contracts": [{"role": "router_v7", "address": "0x1633D66Ca91cE4D81F63Ea047B7B19Beb92dF7f3"}]
+  }
+}

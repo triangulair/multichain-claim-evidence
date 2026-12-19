@@ -1,0 +1,19 @@
+{
+  "case_number": "HC/CWU 134/2025",
+  "court": "General Division of the High Court of the Republic of Singapore",
+  "company": "Multichain Foundation Ltd. (In Compulsory Liquidation)",
+  "statutory_form": "Form CWU-1 (Proof of Debt, Court-Ordered Winding Up Regulations 2020, Reg. 8)",
+  "liquidators": "Bob Yap Cheng Ghee, Toh Ai Ling, and Tan Yen Chiaw (Joint and Several Liquidators, c/o KPMG Services Pte. Ltd.)",
+  "timestamps": {
+    "bridge_disruption_start_utc": "2023-05-24T00:00:00Z",
+    "fantom_mpc_drain_utc": "2023-07-06T18:10:35Z",
+    "winding_up_commencement_utc": "2025-04-13T00:00:00Z",
+    "winding_up_order_utc": "2025-05-09T00:00:00Z"
+  },
+  "drain_reference": {
+    "chain_id": 1,
+    "block": 17636491,
+    "tx_hash": "0xbd29fe07555c28527fb0207aa0ac2b67d4afef0426793c35b76d005613477fc4"
+  },
+  "valuation_authority": "Fantom Foundation Ltd v Multichain Foundation Ltd [2024] SGHC 173"
+}
