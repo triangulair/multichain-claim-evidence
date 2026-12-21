@@ -41,7 +41,10 @@ function setStatus(message, phase = "idle") {
   const spinner = $("status-spinner");
   $("status-text").textContent = message;
   bar.classList.remove("ready", "error", "running");
-  if (phase === "ready") bar.classList.add("ready");
+  if (phase === "ready") {
+    bar.classList.add("ready");
+    $("btn-warmup").classList.add("hidden");
+  }
   if (phase === "error") bar.classList.add("error");
   if (phase === "loading" || phase === "running") {
     bar.classList.add("running");
@@ -86,6 +89,25 @@ function callWorker(action, payload = null) {
 
 function linesOf(id) {
   return $(id).value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+}
+
+function normalizeTxSpecs(rawLines, chains, label, allowAutoPrefix = true) {
+  const out = [];
+  for (const raw of rawLines) {
+    if (/^0x[0-9a-fA-F]{64}$/.test(raw)) {
+      if (allowAutoPrefix && chains.length === 1) {
+        out.push(`${chains[0]}:${raw}`);
+        continue;
+      }
+      throw new Error(`${label}: prefix tx hash with chain (e.g. fantom:0x... or ethereum:0x...).`);
+    }
+    const m = /^([a-zA-Z0-9_-]+):(0x[0-9a-fA-F]{64})$/.exec(raw);
+    if (!m) {
+      throw new Error(`${label}: invalid transaction format "${raw.slice(0, 24)}". Use chain:0x<64-hex> (e.g. fantom:0x...).`);
+    }
+    out.push(`${m[1].toLowerCase()}:${m[2]}`);
+  }
+  return out;
 }
 
 function selectedChains(name) {
@@ -423,14 +445,23 @@ function init() {
       setStatus("Select at least one chain (Fantom or Ethereum).", "error");
       return;
     }
+    let txs;
+    let destTxs;
+    try {
+      txs = normalizeTxSpecs(linesOf("build-txs"), chains, "Transaction hashes", true);
+      destTxs = normalizeTxSpecs(linesOf("build-dest-txs"), chains, "Destination tx hashes", false);
+    } catch (err) {
+      setStatus(err.message, "error");
+      return;
+    }
     setBusy(true);
     try {
       const res = await callWorker("build", {
         address,
         chains,
-        txs: linesOf("build-txs"),
+        txs,
         csvFiles: state.csvFiles,
-        destTxs: linesOf("build-dest-txs"),
+        destTxs,
         destRanges: linesOf("build-dest-ranges"),
         extraTokens: linesOf("build-extra-tokens"),
         usdPrices: linesOf("build-usd-prices"),

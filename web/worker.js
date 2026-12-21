@@ -349,7 +349,11 @@ self.onmessage = async (event) => {
     }
     throw new Error(`Unknown worker action: ${action}`);
   } catch (err) {
-    const msg = err && err.message ? String(err.message) : String(err);
+    let msg = err && err.message ? String(err.message) : String(err);
+    if (msg.includes("Traceback (most recent call last):")) {
+      const lastLine = msg.trim().split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop();
+      if (lastLine) msg = lastLine;
+    }
     // Keep error output free of sensitive custom RPC query strings/paths.
     const clean = msg.replace(/https?:\/\/[^\s"'<>]+/gi, (m) => {
       try {
