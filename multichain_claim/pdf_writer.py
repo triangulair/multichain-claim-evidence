@@ -208,11 +208,11 @@ class Layout:
         self.write(value, 9.0, "M", INK, indent=6.0)
         self.y += 1.5
 
-    def identifier(self, label: str, value: str, chain: str, kind="address"):
+    def identifier(self, label: str, value: str, chain: str, kind="address", display_chain=None):
         """Render a 42-char address or 66-char hash on its own clickable Courier line."""
         shown = _display_addr(value) if kind == "address" else value
         self.room(26.0)
-        self.write(f"{label}   /   {chain}", 7.6, "B", MUTED)
+        self.write(f"{label}   /   {display_chain or chain}", 7.6, "B", MUTED)
         y = self.y
         if text_width(shown, "M", 9.2) > CONTENT_W - 6.0:
             raise ValueError("Identifier overflows single Courier line")
@@ -233,7 +233,12 @@ class Layout:
         lines = self.doc["lines"]
         rec = self.doc["reconciliation"]
 
-        self.identifier("Claimant wallet (EIP-55)", self.doc["scope"]["address"], self.doc["scope"]["chains"][0])
+        self.identifier(
+            "Claimant wallet (EIP-55)",
+            self.doc["scope"]["address"],
+            self.doc["scope"]["chains"][0],
+            display_chain=", ".join(self.doc["scope"]["chains"]),
+        )
 
         self.section("Reconciliation Summary by Mode (Non-Additive)")
         self.paragraph(
@@ -289,10 +294,13 @@ class Layout:
             linked = f"  -> linked {line['linked_exposure']}" if line.get("linked_exposure") else ""
             sources = f"  <- settled from {', '.join(line['settled_sources'])}" if line.get("settled_sources") else ""
             self.room(22.0, "Claim Reconciliation Schedule   /   continued")
+            row = (
+                f"{line['id']} | {mode} | {line['chain']} | {line['units']} {line['symbol']} | "
+                f"{line['provenance']} | {line['status']} | {line['proof']}{linked}{sources}"
+            )
             self.paragraph(
-                f"{line['id']}  |  {mode}  |  {line['chain']}  |  {line['units']} {line['symbol']}  |  "
-                f"{line['provenance']}  |  {line['status']}  |  {line['proof']}{linked}{sources}",
-                size=8.1,
+                row,
+                size=7.6 if len(row) > 105 else 8.1,
                 font="B" if line["mode"] in (1, 2) else "R",
                 color=NAVY if line["mode"] in (1, 2) else MUTED,
             )

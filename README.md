@@ -116,6 +116,10 @@ python3 multichain_claim.py verify ./out/claim/claim_evidence.json \
 
 `verify` checks the manifest `SHA-256`, confirms `registry_sha256`, replays the deterministic classification rules, verifies the public EIP-191 signature via pure-Python `secp256k1` `ecrecover` (public-key recovery only; no private key ever enters the process, eliminating secret-key side-channel surface), freezes the recorded head block height and hash, re-queries every receipt, balance, reserve, and log scan on the verifier's own RPC endpoints, and exits `0` only if every check passes with zero unread items.
 
+## Browser Web UI (GitHub Pages, 100% client-side)
+
+A static, read-only web UI (`web/`) runs this unmodified Python engine inside a Pyodide (`v0.28.3`, SHA-384 verified) Web Worker with zero backend and zero connected wallet. It is deployed from `main` via `.github/workflows/pages.yml` to `https://triangulair.github.io/multichain-claim-evidence/` once GitHub Pages (`Settings -> Pages -> GitHub Actions`) is enabled.
+
 ## Tests
 
 ```sh

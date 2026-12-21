@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; worker-src 'self'; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; frame-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self';">
+  <title>multichain-claim-evidence · Form CWU-1 Technical Evidence Annex</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="header-top">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">MC</div>
+          <span class="brand-title">multichain-claim-evidence</span>
+          <span class="case-ref">HC/CWU 134/2025 · Form CWU-1</span>
+        </div>
+        <div class="trust-pill" title="Runs locally via Python WASM in a Web Worker. Never asks for wallet connection or private keys.">
+          <span class="trust-dot" aria-hidden="true"></span>
+          Read-only · Zero connected wallet · Client-side WASM
+        </div>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Primary views">
+        <button class="tab active" role="tab" aria-selected="true" data-tab="build">Build</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="demo">Demo</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="verify">Verify</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="doctor">Doctor</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="status-bar" class="status-bar" role="status" aria-live="polite">
+      <div class="status-left">
+        <span id="status-spinner" class="spinner hidden" aria-hidden="true"></span>
+        <span id="status-text">Idle. Python WASM (~8–10 MB, SHA-384 verified, cached locally) loads on your first action.</span>
+      </div>
+      <button id="btn-warmup" class="btn btn-sm" type="button">Load Engine</button>
+    </div>
+
+    <!-- BUILD VIEW -->
+    <section id="view-build" class="view active" role="tabpanel">
+      <div class="build-grid">
+        <form id="build-form" class="card" novalidate>
+          <div class="card-header">
+            <div>
+              <h1 class="panel-title">Evidence Parameters</h1>
+              <p class="panel-desc">Public EVM address only. No wallet signature or server upload occurs here.</p>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="build-address">Public EVM address <span class="hint">required</span></label>
+            <input id="build-address" class="mono" type="text" placeholder="0x..." spellcheck="false" autocomplete="off" required>
+          </div>
+
+          <div class="field">
+            <label>Networks to inspect</label>
+            <div class="chain-toggles">
+              <label class="check-chip"><input type="checkbox" name="build-chain" value="fantom" checked> Fantom (250)</label>
+              <label class="check-chip"><input type="checkbox" name="build-chain" value="ethereum" checked> Ethereum (1)</label>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="build-txs">Transaction hashes <span class="hint">optional, one per line</span></label>
+            <textarea id="build-txs" class="mono" placeholder="fantom:0x...&#10;ethereum:0x..." spellcheck="false"></textarea>
+          </div>
+
+          <div class="field">
+            <label for="build-csv-input">Explorer CSV export <span class="hint">optional</span></label>
+            <div class="select-row">
+              <select id="build-csv-chain" aria-label="Default chain for CSV">
+                <option value="fantom">Chain: fantom</option>
+                <option value="ethereum">Chain: ethereum</option>
+                <option value="">Auto-detect from CSV</option>
+              </select>
+            </div>
+            <div id="build-csv-drop" class="dropzone" tabindex="0" role="button">
+              Drop <code>ftmscan-export.csv</code> here or click to choose file(s)
+              <input id="build-csv-input" type="file" accept=".csv,text/csv" multiple class="hidden">
+            </div>
+            <div id="build-csv-list" class="file-chip-row"></div>
+          </div>
+
+          <details class="advanced">
+            <summary>Advanced options (RPC, destination ranges, EIP-191)</summary>
+            <div class="adv-body">
+              <div class="field">
+                <label for="build-dest-txs">Destination tx hashes <span class="hint">CHAIN:0xHASH</span></label>
+                <textarea id="build-dest-txs" class="mono" placeholder="ethereum:0x..." spellcheck="false"></textarea>
+              </div>
+              <div class="field">
+                <label for="build-dest-ranges">Destination block ranges <span class="hint">CHAIN:START:END</span></label>
+                <textarea id="build-dest-ranges" class="mono" placeholder="ethereum:17636491:17638490" spellcheck="false"></textarea>
+              </div>
+              <div class="field">
+                <label for="build-extra-tokens">Extra tokens <span class="hint">CHAIN:ADDR:SYMBOL:DECIMALS</span></label>
+                <textarea id="build-extra-tokens" class="mono" spellcheck="false"></textarea>
+              </div>
+              <div class="field">
+                <label for="build-usd-prices">Optional declared USD rates <span class="hint">SYMBOL=PRICE[@SOURCE]</span></label>
+                <textarea id="build-usd-prices" class="mono" spellcheck="false"></textarea>
+              </div>
+              <div class="field">
+                <label for="build-rpcs">Custom RPC endpoints <span class="hint">CHAIN=URL</span></label>
+                <textarea id="build-rpcs" class="mono" placeholder="ethereum=https://...&#10;fantom=https://..." spellcheck="false"></textarea>
+                <p class="field-note">API keys stay strictly in your browser and are redacted to <code>scheme://host</code> in reports.</p>
+              </div>
+              <div class="field">
+                <label for="build-attestation">Externally signed EIP-191 JSON <span class="hint">optional</span></label>
+                <textarea id="build-attestation" class="mono" placeholder='{"message":"...","signature":"0x..."}' spellcheck="false"></textarea>
+              </div>
+            </div>
+          </details>
+
+          <button id="btn-build" class="btn btn-primary btn-full" type="submit">Build Evidence Bundle</button>
+          <p class="field-note field-note-spaced">Fail-closed: archive or RPC failures are reported as <code>UNREAD_ARCHIVE_STATE</code> / <code>UNREAD_RPC_ERROR</code> and never converted to zero.</p>
+        </form>
+
+        <div id="build-results-wrap">
+          <div class="empty">
+            <h3>No evidence bundle yet</h3>
+            <p>Enter a public EVM address on the left and click <strong>Build Evidence Bundle</strong> to generate byte-deterministic PDF, JSON, and CSV outputs directly in your browser using the unmodified Python engine.</p>
+            <button id="btn-jump-demo" class="btn" type="button">Try Offline Demo (E-001 to E-006)</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DEMO VIEW -->
+    <section id="view-demo" class="view" role="tabpanel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h1 class="panel-title">Offline Adversarial Demo</h1>
+            <p class="panel-desc">Runs <code>bundle.demo()</code> locally against 5 synthetic cases (6 lines <code>E-001</code> to <code>E-006</code>) with zero network RPC calls.</p>
+          </div>
+          <button id="btn-run-demo" class="btn btn-primary" type="button">Run Offline Demo</button>
+        </div>
+        <div class="demo-banner">
+          <span>SYNTHETIC DEMO — NOT FOR FILING (synthetic addresses, balances, and receipts for verification testing only)</span>
+          <span class="badge warn">OFFLINE</span>
+        </div>
+        <div id="demo-results-wrap">
+          <div class="empty">
+            <h3>Ready to run offline</h3>
+            <p>Click <strong>Run Offline Demo</strong> to execute the real ABI decoder, reconciler, pure-Python EIP-191 verifier, and native PDF 1.4 generator inside Pyodide.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VERIFY VIEW -->
+    <section id="view-verify" class="view" role="tabpanel">
+      <div class="split-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h1 class="panel-title">Verify Evidence Bundle</h1>
+              <p class="panel-desc">Checks SHA-256 integrity, registry hash, deterministic rules, EIP-191 recovery, and replays every RPC read.</p>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label for="verify-file-input">Bundle file (<code>claim_evidence.json</code>)</label>
+              <button id="btn-use-last" class="btn btn-sm hidden" type="button">Use Last Bundle</button>
+            </div>
+            <div id="verify-drop" class="dropzone" tabindex="0" role="button">
+              Drop <code>claim_evidence.json</code> here or click to choose
+              <input id="verify-file-input" type="file" accept=".json,application/json" class="hidden">
+            </div>
+            <div id="verify-file-chip" class="file-chip-row"></div>
+          </div>
+
+          <div class="field">
+            <label>Replay source</label>
+            <div class="chain-toggles">
+              <label class="check-chip"><input type="radio" name="verify-mode" value="rpc" checked> Independent RPC verification</label>
+              <label class="check-chip"><input type="radio" name="verify-mode" value="offline"> Offline replay (demo / transcript)</label>
+            </div>
+          </div>
+
+          <div id="verify-rpc-box" class="field">
+            <label for="verify-rpcs">Verifier RPC endpoints <span class="hint">optional CHAIN=URL</span></label>
+            <textarea id="verify-rpcs" class="mono" placeholder="fantom=https://...&#10;ethereum=https://..." spellcheck="false"></textarea>
+          </div>
+
+          <div id="verify-fixture-box" class="field hidden">
+            <label for="verify-fixture-input">Optional offline transcript JSON <span class="hint">not required for demo bundles</span></label>
+            <input id="verify-fixture-input" type="file" accept=".json,application/json">
+          </div>
+
+          <button id="btn-run-verify" class="btn btn-primary btn-full" type="button">Run Verification</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="panel-title">Deterministic Verification Checklist</h2>
+            <span id="verify-overall-badge" class="badge badge-neutral">WAITING</span>
+          </div>
+          <div id="verify-meta" class="callout hidden"></div>
+          <ul id="verify-checklist" class="check-list">
+            <li class="check-item"><span class="label">Upload a bundle and run verification to inspect checks.</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- DOCTOR VIEW -->
+    <section id="view-doctor" class="view" role="tabpanel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h1 class="panel-title">Doctor · Endpoint Health &amp; Archive D1 Probe</h1>
+            <p class="panel-desc">Tests each RPC endpoint's CORS reachability, <code>chainId</code>, head block, and archive <code>eth_call</code> access at <code>D1</code>.</p>
+          </div>
+          <button id="btn-run-doctor" class="btn btn-primary" type="button">Run RPC Doctor</button>
+        </div>
+
+        <div class="split-2 doctor-controls">
+          <div class="field doctor-field">
+            <label>Chains to probe</label>
+            <div class="chain-toggles">
+              <label class="check-chip"><input type="checkbox" name="doctor-chain" value="fantom" checked> Fantom (250)</label>
+              <label class="check-chip"><input type="checkbox" name="doctor-chain" value="ethereum" checked> Ethereum (1)</label>
+            </div>
+          </div>
+          <div class="field doctor-field">
+            <label for="doctor-rpcs">Custom RPC overrides <span class="hint">optional CHAIN=URL</span></label>
+            <textarea id="doctor-rpcs" class="mono doctor-rpcs" placeholder="ethereum=https://..." spellcheck="false"></textarea>
+          </div>
+        </div>
+
+        <div id="doctor-results-wrap" class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Chain</th>
+                <th>Peer (redacted)</th>
+                <th>Chain ID</th>
+                <th>Head block</th>
+                <th>D1 eth_call</th>
+                <th>Latency</th>
+              </tr>
+            </thead>
+            <tbody id="doctor-tbody">
+              <tr><td colspan="6" class="table-empty-cell">Click <strong>Run RPC Doctor</strong> to probe public or custom RPC endpoints from your browser.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <span><strong>Scope notice:</strong> Read-only technical evidence annex supporting Form CWU-1. Not legal advice and not affiliated with Multichain Foundation Ltd. or its liquidators.</span>
+      <span><a href="https://github.com/triangulair/multichain-claim-evidence" target="_blank" rel="noopener noreferrer">GitHub · triangulair/multichain-claim-evidence</a></span>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
