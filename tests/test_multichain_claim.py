@@ -488,6 +488,92 @@ class EvidenceTests(unittest.TestCase):
         )
         self.assertIn("SETTLED_ANYTOKEN", [ln["status"] for ln in self.build()["lines"]])
 
+    def test_mode1_capped_at_reference_balance_and_no_double_count(self):
+        # Case A: 2500 at D1, 0 at WUO -> Mode 1 lot reclassified EXCEEDS_REFERENCE_BALANCE, WUO check flags omission
+        wuo_hex = hex(CHAINS["fantom"]["blocks"]["WUO"]["number"])
+        item = fixture_item(
+            self.fixture,
+            "fantom",
+            "eth_call",
+            [dict(to=FT, data=balance_call(WALLET)), wuo_hex],
+        )
+        item["result"] = word(0)
+        doc = self.build()
+        usdc_lines = [ln for ln in doc["lines"] if ln["symbol"] == "USDC"]
+        self.assertTrue(all(ln["mode"] == 0 and ln["status"] == "EXCEEDS_REFERENCE_BALANCE" for ln in usdc_lines))
+        (usdc_rec,) = [p for p in doc["reconciliation"]["mode1_positions"] if p["symbol"] == "USDC"]
+        self.assertEqual(usdc_rec["reference_units"], "0")
+        self.assertEqual(usdc_rec["reference_check"], "LOTS_EXCEED_REF_DISPOSALS_OMITTED")
+
+        # Partial disposal: 2600 incoming lots, 1000 left at WUO -> 1 capped Mode 1 line of 1000
+        item["result"] = word(1000 * 10**6)
+        doc2 = self.build()
+        usdc_m1 = [ln for ln in doc2["lines"] if ln["symbol"] == "USDC" and ln["mode"] == 1]
+        self.assertEqual([(ln["units"], ln["proof"]) for ln in usdc_m1], [("1000", "REFERENCE_BALANCE_CAP")])
+
+    def test_decimals_mismatch_flagged_as_problem(self):
+        head_hex = "0x68e7780"
+        dec_item = fixture_item(
+            self.fixture,
+            "fantom",
+            "eth_call",
+            [dict(to=FT, data="0x313ce567"), head_hex],
+        )
+        dec_item["result"] = word(18)
+        doc = self.build()
+        probs = list(bundle.problems(doc["evidence"], doc["lines"]))
+        self.assertIn(("fantom USDC decimals", "UNREAD_DECIMALS_MISMATCH"), probs)
+
+    def test_unregistered_anytoken_settlement_flagged_incomplete(self):
+        # Remove DAI position by replacing destination token with an unregistered token minted to wallet
+        unreg = "0x7ea2be2df7ba6e54b1a9c70676f668455e329d29"
+        dest_chain, dest_tx = self.scope["destinations"][0]
+        receipt = fixture_item(self.fixture, dest_chain, "eth_getTransactionReceipt", [dest_tx])["result"]
+        for lg in receipt["logs"]:
+            if lg["topics"][0] == events.TRANSFER:
+                lg["address"] = unreg
+            elif lg["topics"][0] in events.INCOMING:
+                lg["topics"][2] = word(unreg)
+        doc = self.build()
+        (flagged,) = [ln for ln in doc["lines"] if ln["status"] == "SETTLED_UNREGISTERED_TOKEN"]
+        self.assertEqual(flagged["mode"], 0)
+        self.assertIn(unreg, flagged["extra_token_hint"])
+        probs = list(bundle.problems(doc["evidence"], doc["lines"]))
+        self.assertTrue(any(code == "SETTLED_UNREGISTERED_TOKEN" for _, code in probs))
+
+    def test_dest_unverified_excluded_from_mode2_total_and_late_range_rejected(self):
+        # Range starting after source tx timestamp cannot attest NO_SETTLEMENT_IN_RANGE
+        start_blk = fixture_item(self.fixture, "ethereum", "eth_getBlockByNumber", ["0x10d1c8b", False])
+        start_blk["result"]["timestamp"] = hex(1688667500)
+        doc = self.build()
+        (weth,) = [ln for ln in doc["lines"] if ln["symbol"] == "WETH"]
+        self.assertEqual(weth["status"], "DEST_UNVERIFIED")
+        self.assertEqual(doc["reconciliation"]["mode2_outbound"], [])
+        self.assertEqual(len(doc["reconciliation"]["mode2_unverified"]), 1)
+
+    def test_unexplained_burn_labeled_burn_unresolved(self):
+        tx = self.fixture["cases"][3]["source"]
+        receipt = fixture_item(self.fixture, "fantom", "eth_getTransactionReceipt", [tx])["result"]
+        receipt["logs"] = [receipt["logs"][0]]  # keep burn, drop underlying return
+        doc = self.build()
+        (btc,) = [ln for ln in doc["lines"] if ln["symbol"] == "BTC"]
+        self.assertEqual((btc["mode"], btc["status"]), (0, "BURN_UNRESOLVED"))
+
+    def test_verify_rejects_injected_evidence_key(self):
+        tampered = bundle.demo()
+        tampered["manifest"]["evidence"]["injected"] = []
+        tampered["sha256"] = bundle.digest(tampered["manifest"])
+        self.assertFalse(bundle.verify(tampered, {}, report=lambda _: None))
+
+    def test_cli_rejects_undocumented_range_and_dest_tx_syntax(self):
+        with self.assertRaises(ValueError):
+            cli._parse_range("ethereum:100-200")
+        args = cli.parser().parse_args([
+            "build", "--address", WALLET, "--dest-tx", "0x" + "11" * 32 + "=ethereum:" + "0x" + "22" * 32
+        ])
+        with self.assertRaises(ValueError):
+            cli.inputs(args)
+
 
 class OutputTests(unittest.TestCase):
     def setUp(self):

@@ -16,7 +16,7 @@ python3 multichain_claim.py verify ./out/claim_evidence.json
 ```
 
 ```text
-demo MC-DCE872C42336FCE23BFD SHA-256 a6b1c6b2f7e88793ab415e8051332292bf95e755b9daa270a2c96d0b915ded4a
+demo MC-DCE872C42336FCE23BFD SHA-256 f23902b2b4787a3ea8458573a0a1967221ed8e2d2af70bb120e0d6ef98314d9f
 E-001 M1 2500 USDC PRE_INCIDENT_BRIDGE_MINT NO_UNDERLYING
 E-002 M1 100 USDC POST_INCIDENT_ACQUISITION NO_UNDERLYING
 E-003 M1 10000 DAI PRE_INCIDENT_BRIDGE_MINT NO_UNDERLYING
@@ -118,7 +118,7 @@ python3 multichain_claim.py verify ./out/claim/claim_evidence.json \
 
 ## Browser Web UI (GitHub Pages, 100% client-side)
 
-A static, read-only web UI (`web/`) runs this unmodified Python engine inside a Pyodide (`v0.28.3`, SHA-384 verified) Web Worker with zero backend and zero connected wallet. It is deployed from `main` via `.github/workflows/pages.yml` to `https://triangulair.github.io/multichain-claim-evidence/` once GitHub Pages (`Settings -> Pages -> GitHub Actions`) is enabled.
+A static, read-only web UI (`web/`) runs this unmodified Python engine inside a Pyodide (`v0.28.3`, loader SHA-384 verified) Web Worker with zero backend and zero connected wallet. It is deployed from `main` via `.github/workflows/pages.yml` to `https://triangulair.github.io/multichain-claim-evidence/` once GitHub Pages (`Settings -> Pages -> GitHub Actions`) is enabled.
 
 ## Tests
 

@@ -20,8 +20,10 @@ def snapshot(pool, token: dict, owner: str, blocks: dict) -> dict:
         symbol=token["symbol"],
         decimals=token["decimals"],
         underlying_symbol=token.get("underlying", token["symbol"]),
+        user_token=bool(token.get("user_supplied", False)),
         balances={},
         redemption="UNREAD_RPC_ERROR",
+        decimals_check="UNREAD_RPC_ERROR",
     )
     for label, block in blocks.items():
         try:
@@ -35,7 +37,16 @@ def snapshot(pool, token: dict, owner: str, blocks: dict) -> dict:
     block = blocks[HEAD_KEY]
     if "error" in block:
         row["redemption"] = block["error"]
+        row["decimals_check"] = block["error"]
         return row
+    try:
+        dec = pool.call(token["address"], "0x313ce567", block)
+        if dec > 255:
+            raise RpcError()
+        row["decimals_onchain"] = dec
+        row["decimals_check"] = "MATCH" if dec == token["decimals"] else "UNREAD_DECIMALS_MISMATCH"
+    except RpcError as exc:
+        row["decimals_check"] = "UNREAD_RPC_ERROR" if exc.code == REVERT else exc.code
     try:
         try:
             value = pool.call(token["address"], "0x6f307dc3", block)
@@ -222,6 +233,7 @@ def collect(scope: dict, pools: dict, registry, frozen=None) -> dict:
             head_block = evidence["networks"][dest]["blocks"][HEAD_KEY]
             if end > head_block.get("number", -1) and end > pools[dest].block("latest")["number"]:
                 raise RpcError("UNREAD_FUTURE_RANGE")
+            search["start_timestamp"] = pools[dest].block(start)["timestamp"]
             _scan(pools[dest], registry, key, start, end, receipts)
         except RpcError as exc:
             search["status"] = exc.code
@@ -232,7 +244,7 @@ def collect(scope: dict, pools: dict, registry, frozen=None) -> dict:
     return evidence
 
 
-def problems(evidence: dict):
+def problems(evidence: dict, lines=()):
     for name, chain in evidence["networks"].items():
         if chain["status"] != "READ":
             yield name, chain["status"]
@@ -245,6 +257,11 @@ def problems(evidence: dict):
                 yield f"{row['chain']} {row['symbol']} {label}", value
         if row["redemption"].startswith("UNREAD"):
             yield f"{row['chain']} {row['symbol']} reserve", row["redemption"]
+        if row.get("decimals_check", "MATCH") != "MATCH":
+            yield f"{row['chain']} {row['symbol']} decimals", row["decimals_check"]
     for item in evidence["receipts"] + evidence["searches"]:
         if item["status"].startswith("UNREAD"):
             yield item["chain"] + " " + item.get("tx_hash", item.get("key", "")), item["status"]
+    for line in lines:
+        if line.get("status") == "SETTLED_UNREGISTERED_TOKEN":
+            yield f"{line['id']} {line.get('destination_chain', '')} {line.get('destination_token', '')}", line["status"]

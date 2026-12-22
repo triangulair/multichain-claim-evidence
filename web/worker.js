@@ -38,65 +38,24 @@ if "/app" not in sys.path:
 import multichain_claim.rpc as _rpc
 import multichain_claim.cli as _cli
 import multichain_claim.bundle as _bundle
-from multichain_claim.crypto import keccak256
 from multichain_claim.csv_writer import write_csv
-from multichain_claim.evidence import balance_call, problems
+from multichain_claim.evidence import problems
 from multichain_claim.pdf_writer import render_pdf
-from multichain_claim.registry import CHAINS, Registry, ZERO
+from multichain_claim.registry import CHAINS
 
-class BrowserEndpoint:
-    def __init__(self, url, min_interval=0.22, timeout=12.0):
-        self.label = _rpc.origin(url)
-        self._url = url
-        self.min_interval = min_interval
-        self.timeout = timeout
-        self.next_request = 0.0
-
-    def __call__(self, method, params):
-        if method not in _rpc.METHODS:
-            raise _rpc.RpcError()
-        payload = json.dumps({"id": 1, "jsonrpc": "2.0", "method": method, "params": params})
-        for attempt in range(3):
-            wait = self.next_request - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            self.next_request = time.monotonic() + self.min_interval
-            try:
-                xhr = XMLHttpRequest.new()
-                xhr.open("POST", self._url, False)
-                xhr.setRequestHeader("Content-Type", "application/json")
-                xhr.setRequestHeader("Accept", "application/json")
-                xhr.send(payload)
-                status = int(xhr.status)
-                if status == 429 or 500 <= status < 600:
-                    if attempt < 2:
-                        raw_hdrs = (xhr.getAllResponseHeaders() or "").lower()
-                        retry_after = xhr.getResponseHeader("Retry-After") if "retry-after:" in raw_hdrs else None
-                        delay = _rpc.retry_delay(retry_after, attempt)
-                        self.next_request = time.monotonic() + delay
-                        if delay <= 30:
-                            continue
-                    raise _rpc.RpcError()
-                if status < 200 or status >= 300:
-                    raise _rpc.RpcError()
-                raw = xhr.responseText
-                if len(raw) > _rpc.MAX_BYTES:
-                    raise _rpc.RpcError()
-                data = json.loads(raw)
-                if not isinstance(data, dict) or data.get("id") != 1 or data.get("jsonrpc") != "2.0":
-                    raise _rpc.RpcError()
-                if "error" in data and data["error"] is not None:
-                    err_text = str(data["error"]).lower()
-                    if attempt < 2 and any(k in err_text for k in ("rate limit", "too many requests")):
-                        self.next_request = time.monotonic() + _rpc.retry_delay(None, attempt)
-                        continue
-                    raise _rpc.RpcError(_rpc.classify_error(data["error"]))
-                return data["result"]
-            except _rpc.RpcError:
-                raise
-            except Exception:
-                raise _rpc.RpcError() from None
-        raise _rpc.RpcError()
+class BrowserEndpoint(_rpc.Endpoint):
+    def _post(self, payload, headers):
+        xhr = XMLHttpRequest.new()
+        xhr.open("POST", self._url, False)
+        xhr.timeout = int(self.timeout * 1000)
+        xhr.setRequestHeader("Content-Type", "application/json")
+        xhr.setRequestHeader("Accept", "application/json")
+        xhr.send(payload.decode("utf-8"))
+        status = int(xhr.status)
+        raw_hdrs = (xhr.getAllResponseHeaders() or "").lower()
+        retry_after = xhr.getResponseHeader("Retry-After") if "retry-after:" in raw_hdrs else None
+        raw = (xhr.responseText or "").encode("utf-8") if 200 <= status < 300 else b""
+        return status, raw, retry_after
 
 _rpc.Endpoint = BrowserEndpoint
 _cli.Endpoint = BrowserEndpoint
@@ -117,7 +76,8 @@ def _pack_bundle(bundle):
         "lines": doc["lines"],
         "reconciliation": doc["reconciliation"],
         "evidence": doc["evidence"],
-        "problems": [[a, b] for a, b in problems(doc["evidence"])],
+        "explorers": {n: cfg["explorer"] for n, cfg in CHAINS.items()},
+        "problems": [[a, b] for a, b in problems(doc["evidence"], doc["lines"])],
         "jsonText": json_text,
         "csvText": csv_text,
         "pdfBytes": pdf_bytes,
@@ -188,6 +148,8 @@ def run_verify(payload_json):
             fp = Path("/tmp/offline_fixture.json")
             fp.write_text(fx_text, encoding="utf-8")
             fixture_path = fp
+        elif raw.get("manifest", {}).get("dataset") != "demo":
+            raise ValueError("Offline replay requires an offline transcript fixture JSON (except for demo bundles).")
     checks = []
     def record(msg):
         if msg.startswith("PASS "):
@@ -209,45 +171,11 @@ def run_doctor(payload_json):
     req = json.loads(payload_json)
     urls = _parse_rpc_lines(req.get("rpcs", []))
     chains = sorted({_cli.network(c) for c in (req.get("chains") or list(CHAINS))})
-    rows = []
-    for name in chains:
-        head_tag = CHAINS[name]["head_tag"]
-        for url in urls.get(name, CHAINS[name]["rpc"]):
-            start = time.monotonic()
-            pool = _rpc.Pool(name, peers=[BrowserEndpoint(url)])
-            cid, head, archive = "-", "-", "-"
-            ok = False
-            try:
-                cid = str(pool.check())
-                block = pool.block(head_tag)
-                head = f"{head_tag}/{block['number']}"
-                anchor = _cli.before_drain(pool, block)
-                registry = Registry()
-                tokens = registry.contracts(name, "bridge_token")
-                if tokens:
-                    pool.call(tokens[0]["address"], balance_call(ZERO), anchor)
-                else:
-                    router = registry.contracts(name, "router_v7")[0]["address"]
-                    pool.call(router, "0x" + keccak256(b"wNATIVE()")[:4].hex(), anchor)
-                archive = f"READ/{anchor['number']}"
-                ok = True
-            except _rpc.RpcError as exc:
-                if cid == "-":
-                    cid = exc.code
-                elif head == "-":
-                    head = exc.code
-                else:
-                    archive = exc.code
-            ms = round((time.monotonic() - start) * 1000)
-            rows.append({
-                "chain": name,
-                "peer": _rpc.origin(url),
-                "chainId": cid,
-                "head": head,
-                "archive": archive,
-                "ms": ms,
-                "ok": ok,
-            })
+    rows = [
+        _cli.probe_endpoint(name, url)
+        for name in chains
+        for url in urls.get(name, CHAINS[name]["rpc"])
+    ]
     return {"rows": rows, "allHealthy": all(any(r["ok"] for r in rows if r["chain"] == n) for n in chains)}
 `;
 

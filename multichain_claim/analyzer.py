@@ -15,7 +15,6 @@ def epoch(key: str) -> int:
 
 D0 = epoch("bridge_disruption_start_utc")
 D1 = epoch("fantom_mpc_drain_utc")
-WUO = epoch("winding_up_order_utc")
 
 
 def utc(ts: int) -> str:
@@ -130,7 +129,7 @@ def _outgoing(receipt: dict, wallet: str, registry, positions: dict):
         if chosen is not None:
             paired_outgoing_ids.add(id(chosen))
         else:
-            yield burn, "LOCAL_UNWRAP_NOT_BRIDGE"
+            yield burn, "BURN_UNRESOLVED"
 
     active_outgoing = [o for o in outgoing if id(o) not in suppressed_outgoing_ids]
     paired_vault_out = set()
@@ -194,7 +193,16 @@ def destination(receipt: dict, event: dict, evidence: dict, candidates: set, amb
         return "SETTLED_EVENT", matches[0]
     if len(matches) > 1:
         return "AMBIGUOUS_DESTINATION", None
-    if dest and searches and all(s["status"] == "READ" for s in searches):
+    if (
+        dest
+        and searches
+        and all(s["status"] == "READ" for s in searches)
+        and any(
+            s.get("start_timestamp") is not None
+            and s["start_timestamp"] <= receipt["block"]["timestamp"]
+            for s in searches
+        )
+    ):
         return "NO_SETTLEMENT_IN_RANGE", None
     return "DEST_UNVERIFIED", None
 
@@ -207,7 +215,6 @@ def analyze(scope: dict, evidence: dict, registry):
     rates = prices(scope["prices"])
     lines = []
     tx_lots = {}
-    all_lots = {}
     outgoing = []
 
     def make_line(name, token, amount, mode, category, status, proof, receipt=None, event=None):
@@ -242,7 +249,7 @@ def analyze(scope: dict, evidence: dict, registry):
                 receiver=event["receiver"],
                 sender=event["sender"],
             )
-        if mode in (1, 2) and symbol in rates and decimals is not None:
+        if (mode == 1 or (mode == 2 and status == "NO_SETTLEMENT_IN_RANGE")) and symbol in rates and decimals is not None:
             price = rates[symbol]
             line["declared_usd"] = dict(price, value=value_usd(amount, decimals, price))
         lines.append(line)
@@ -278,7 +285,6 @@ def analyze(scope: dict, evidence: dict, registry):
             )
             line.update(period=period, balances=position["balances"])
             tx_lots.setdefault(key, []).append(line)
-            all_lots.setdefault(key, []).append(line)
 
     # Check every snapshot chronologically without summing across snapshots:
     # later purchases cannot explain an earlier D1 balance, and an explained D1
@@ -287,6 +293,7 @@ def analyze(scope: dict, evidence: dict, registry):
         balances = position["balances"]
         net_blocks = evidence["networks"][key[0]]["blocks"]
         unattributed_so_far = 0
+        pos_m1 = list(tx_lots.get(key, []))
         for label in SNAPSHOTS:
             raw = balances.get(label, "")
             blk = net_blocks.get(label, {})
@@ -312,8 +319,43 @@ def analyze(scope: dict, evidence: dict, registry):
                         proof,
                     )
                     line.update(balances=balances, snapshot=label)
-                    all_lots.setdefault(key, []).append(line)
+                    pos_m1.append(line)
                     unattributed_so_far += delta
+
+        # Cap Mode 1 lines at the reference snapshot balance (WUO if pinned, else head)
+        # and exclude post-WUO lots so disposed or bridged funds are never double-counted.
+        ref = "WUO" if "WUO" in balances else HEAD_KEY
+        ref_val = balances.get(ref, "")
+        ref_num = net_blocks.get(ref, {}).get("number")
+        active_m1 = []
+        for lot in pos_m1:
+            is_post_ref = (
+                ("block" in lot and ref_num is not None and lot["block"]["number"] > ref_num)
+                or (lot.get("snapshot") == HEAD_KEY and ref == "WUO")
+            )
+            if is_post_ref:
+                lot["mode"] = 0
+                lot["status"] = "POST_REF_LOT"
+                lot.pop("declared_usd", None)
+            else:
+                active_m1.append(lot)
+        if ref_val.isdecimal() and active_m1:
+            ref_int = int(ref_val)
+            if sum(int(lot["amount_raw"]) for lot in active_m1) > ref_int:
+                for lot in active_m1:
+                    lot["mode"] = 0
+                    lot["status"] = "EXCEEDS_REFERENCE_BALANCE"
+                    lot.pop("declared_usd", None)
+                if ref_int > 0:
+                    cap_line = make_line(
+                        *key,
+                        ref_int,
+                        1,
+                        "PROVENANCE_UNPROVEN_BY_TX",
+                        position["redemption"],
+                        "REFERENCE_BALANCE_CAP",
+                    )
+                    cap_line.update(balances=balances, snapshot=ref)
 
     counts = {}
     for receipt, event, kind in outgoing:
@@ -351,12 +393,27 @@ def analyze(scope: dict, evidence: dict, registry):
             credits = [
                 lot
                 for lot in tx_lots.get((dest["chain"], incoming["token"]), [])
-                if lot.get("tx_hash") == dest["tx_hash"]
+                if lot["mode"] == 1
+                and lot.get("tx_hash") == dest["tx_hash"]
                 and lot["amount_raw"] == incoming["amount"]
             ]
             if len(credits) == 1 and incoming["receiver"] == wallet:
                 line.update(status="SETTLED_ANYTOKEN", linked_exposure=credits[0]["id"])
                 credits[0].setdefault("settled_sources", []).append(line["id"])
+            elif incoming["receiver"] == wallet and (dest["chain"], incoming["token"]) not in positions:
+                minted = any(
+                    ev["kind"] == "transfer"
+                    and ev["token"] == incoming["token"]
+                    and ev["sender"] == ZERO
+                    and ev["receiver"] == wallet
+                    and int(ev["amount"]) > 0
+                    for ev in dest["events"]
+                )
+                if minted:
+                    line.update(
+                        status="SETTLED_UNREGISTERED_TOKEN",
+                        extra_token_hint=f"{dest['chain']}:{incoming['token']}:SYMBOL:DECIMALS",
+                    )
     return lines
 
 
@@ -364,18 +421,23 @@ def summarize_reconciliation(lines: list, evidence: dict, prices_input=()) -> di
     """Build non-additive Mode 1 / Mode 2 reconciliation totals and D1/WUO checks for analysts."""
     rates = prices(prices_input)
     lots_by_pos = {}
+    all_pos_lots = {}
     for ln in lines:
         if ln["mode"] == 1:
             lots_by_pos.setdefault((ln["chain"], ln["token"]), []).append(ln)
+            all_pos_lots.setdefault((ln["chain"], ln["token"]), []).append(ln)
+        elif ln["status"] in ("EXCEEDS_REFERENCE_BALANCE", "POST_REF_LOT"):
+            all_pos_lots.setdefault((ln["chain"], ln["token"]), []).append(ln)
 
     mode1 = []
     for pos in evidence["positions"]:
         key = (pos["chain"], pos["token"])
         pos_lines = lots_by_pos.get(key, [])
+        raw_lots = all_pos_lots.get(key, [])
         bals = pos["balances"]
         has_nonzero = any(v.isdecimal() and int(v) > 0 for v in bals.values())
         has_unread = any(not v.isdecimal() for v in bals.values())
-        if not pos_lines and not has_nonzero and not has_unread:
+        if not pos_lines and not raw_lots and not has_nonzero and not has_unread:
             continue
         ref = "WUO" if "WUO" in bals else HEAD_KEY
         ref_val = bals.get(ref, "UNREAD_RPC_ERROR")
@@ -387,7 +449,7 @@ def summarize_reconciliation(lines: list, evidence: dict, prices_input=()) -> di
 
         pre_d1_tx = sum(
             int(ln["amount_raw"])
-            for ln in pos_lines
+            for ln in raw_lots
             if "block" in ln and d1_num is not None and ln["block"]["number"] <= d1_num
         )
         if d1_val is None:
@@ -401,27 +463,25 @@ def summarize_reconciliation(lines: list, evidence: dict, prices_input=()) -> di
         else:
             d1_check = "LOTS_EXCEED_D1_DISPOSALS_OMITTED"
 
-        pre_ref_tx = sum(
+        pre_ref_total = sum(
             int(ln["amount_raw"])
-            for ln in pos_lines
-            if "block" in ln and (wuo_num is None or ln["block"]["number"] <= wuo_num)
+            for ln in raw_lots
+            if ln["proof"] != "REFERENCE_BALANCE_CAP"
+            and (
+                ("block" in ln and (wuo_num is None or ln["block"]["number"] <= wuo_num))
+                or ("block" not in ln and (ln.get("snapshot") != HEAD_KEY or ref == HEAD_KEY))
+            )
         )
         if not ref_val.isdecimal():
             ref_check = ref_val
-        elif pre_ref_tx <= int(ref_val):
+        elif pre_ref_total <= int(ref_val):
             ref_check = "CONSISTENT"
         else:
             ref_check = "LOTS_EXCEED_REF_DISPOSALS_OMITTED"
 
         by_cat = {}
         for ln in pos_lines:
-            in_ref = True
-            if "block" in ln and wuo_num is not None and ln["block"]["number"] > wuo_num:
-                in_ref = False
-            if ln.get("snapshot") == HEAD_KEY and ref == "WUO":
-                in_ref = False
-            if in_ref:
-                by_cat[ln["provenance"]] = by_cat.get(ln["provenance"], 0) + int(ln["amount_raw"])
+            by_cat[ln["provenance"]] = by_cat.get(ln["provenance"], 0) + int(ln["amount_raw"])
 
         entry = dict(
             chain=pos["chain"],
@@ -429,6 +489,7 @@ def summarize_reconciliation(lines: list, evidence: dict, prices_input=()) -> di
             token=pos["token"],
             symbol=pos["symbol"],
             underlying_symbol=pos.get("underlying_symbol", pos["symbol"]),
+            user_token=bool(pos.get("user_token", False)),
             decimals=dec,
             reference_snapshot=ref,
             reference_raw=ref_val if ref_val.isdecimal() else None,
@@ -448,46 +509,50 @@ def summarize_reconciliation(lines: list, evidence: dict, prices_input=()) -> di
             entry["declared_usd"] = dict(pr, value=value_usd(ref_val, dec, pr))
         mode1.append(entry)
 
-    agg2 = {}
-    for ln in lines:
-        if ln["mode"] != 2:
-            continue
-        k = (ln["chain"], ln["token"])
-        row = agg2.setdefault(
-            k,
-            dict(
-                chain=ln["chain"],
-                chain_id=ln["chain_id"],
-                token=ln["token"],
-                symbol=ln["symbol"],
-                decimals=ln["decimals"],
-                amount_raw=0,
-                by_status={},
-            ),
-        )
-        amt = int(ln["amount_raw"])
-        row["amount_raw"] += amt
-        row["by_status"][ln["status"]] = row["by_status"].get(ln["status"], 0) + amt
+    def _agg_mode2(target_status: str, include_usd: bool) -> list:
+        agg = {}
+        for ln in lines:
+            if ln["mode"] != 2 or ln["status"] != target_status:
+                continue
+            k = (ln["chain"], ln["token"])
+            row = agg.setdefault(
+                k,
+                dict(
+                    chain=ln["chain"],
+                    chain_id=ln["chain_id"],
+                    token=ln["token"],
+                    symbol=ln["symbol"],
+                    decimals=ln["decimals"],
+                    amount_raw=0,
+                    by_status={},
+                ),
+            )
+            amt = int(ln["amount_raw"])
+            row["amount_raw"] += amt
+            row["by_status"][ln["status"]] = row["by_status"].get(ln["status"], 0) + amt
+        items = []
+        for k in sorted(agg):
+            row = agg[k]
+            dec = row["decimals"] or 0
+            raw_str = str(row["amount_raw"])
+            out = dict(
+                chain=row["chain"],
+                chain_id=row["chain_id"],
+                token=row["token"],
+                symbol=row["symbol"],
+                decimals=row["decimals"],
+                amount_raw=raw_str,
+                units=units(raw_str, dec),
+                by_status={st: units(v, dec) for st, v in sorted(row["by_status"].items())},
+            )
+            if include_usd and row["symbol"] in rates and row["decimals"] is not None:
+                pr = rates[row["symbol"]]
+                out["declared_usd"] = dict(pr, value=value_usd(raw_str, row["decimals"], pr))
+            items.append(out)
+        return items
 
-    mode2 = []
-    for k in sorted(agg2):
-        row = agg2[k]
-        dec = row["decimals"] or 0
-        raw_str = str(row["amount_raw"])
-        out = dict(
-            chain=row["chain"],
-            chain_id=row["chain_id"],
-            token=row["token"],
-            symbol=row["symbol"],
-            decimals=row["decimals"],
-            amount_raw=raw_str,
-            units=units(raw_str, dec),
-            by_status={st: units(v, dec) for st, v in sorted(row["by_status"].items())},
-        )
-        if row["symbol"] in rates and row["decimals"] is not None:
-            pr = rates[row["symbol"]]
-            out["declared_usd"] = dict(pr, value=value_usd(raw_str, row["decimals"], pr))
-        mode2.append(out)
+    mode2 = _agg_mode2("NO_SETTLEMENT_IN_RANGE", include_usd=True)
+    mode2_unverified = _agg_mode2("DEST_UNVERIFIED", include_usd=False)
 
     linked = [
         dict(
@@ -501,4 +566,9 @@ def summarize_reconciliation(lines: list, evidence: dict, prices_input=()) -> di
         for ln in lines
         if ln.get("status") == "SETTLED_ANYTOKEN" and ln.get("linked_exposure")
     ]
-    return dict(mode1_positions=mode1, mode2_outbound=mode2, linked_settlements=linked)
+    return dict(
+        mode1_positions=mode1,
+        mode2_outbound=mode2,
+        mode2_unverified=mode2_unverified,
+        linked_settlements=linked,
+    )

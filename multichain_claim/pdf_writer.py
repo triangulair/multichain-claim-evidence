@@ -44,8 +44,19 @@ _EXTRA_WIDTHS = {0x96: 556, 0x97: 1000, 0xB7: 278}
 
 EXCLUSION_NOTES = {
     "LOCAL_UNWRAP_NOT_BRIDGE": (
-        "Excluded: burn of a registered bridge token to 0x0 without an unmatched router swap log "
-        "(or with a matching return of the underlying asset in the same transaction). Local withdraw(), not a bridge claim."
+        "Excluded: burn of a registered bridge token to 0x0 with a matching return of the underlying asset "
+        "in the same transaction. Local withdraw(), not a bridge claim."
+    ),
+    "BURN_UNRESOLVED": (
+        "Excluded pending manual review: burn of a bridge token to 0x0 with no matching router swap log "
+        "and no observed return of the underlying asset in the same transaction."
+    ),
+    "EXCEEDS_REFERENCE_BALANCE": (
+        "Excluded from Mode 1 total: incoming lots or earlier snapshots exceed the reference snapshot balance "
+        "(disposals or outbound bridges omitted); Mode 1 is capped at the reference balance."
+    ),
+    "POST_REF_LOT": (
+        "Excluded from Mode 1 total: acquisition or snapshot observed after the reference snapshot block (WUO)."
     ),
     "MPC_TRANSFER_ONLY": (
         "Excluded pending corroboration: direct ERC-20 transfer to a registered MPC vault without an accompanying router swap event."
@@ -53,6 +64,10 @@ EXCLUSION_NOTES = {
     "SETTLED_ANYTOKEN": (
         "Excluded from Mode 2 to prevent double counting: this outbound bridge settled on the destination chain in a "
         "Multichain representation token and is linked to the Mode 1 holding line."
+    ),
+    "SETTLED_UNREGISTERED_TOKEN": (
+        "Incomplete: this outbound bridge minted an unregistered destination token to the claimant wallet. "
+        "Re-run with --extra-token to include the destination representation token in Mode 1."
     ),
     "SETTLED_EVENT": (
         "Excluded from Mode 2: a matching destination LogSwapin/LogAnySwapIn settlement event was verified on-chain."
@@ -253,8 +268,9 @@ class Layout:
             self.write("None detected in the queried scope.", 8.2, "R", MUTED, indent=8.0)
         for p in rec["mode1_positions"]:
             cats = ", ".join(f"{k}: {v}" for k, v in p["by_provenance"].items()) or "no supplied receipts"
+            utag = " (user-supplied)" if p.get("user_token") else ""
             self.paragraph(
-                f"{p['symbol']} on {p['chain']}: {p['reference_units']} {p['symbol']} at {p['reference_snapshot']}  "
+                f"{p['symbol']}{utag} on {p['chain']}: {p['reference_units']} {p['symbol']} at {p['reference_snapshot']}  "
                 f"[{cats}]  |  D1 check: {p['d1_check']}  |  {p['reference_snapshot']} check: {p['reference_check']}  "
                 f"|  reserve: {p['redemption']}",
                 size=8.0,
@@ -263,7 +279,7 @@ class Layout:
             )
 
         self.y += 1.5
-        self.write("Mode 2 unsettled outbound bridge candidates:", 8.6, "B", NAVY)
+        self.write("Mode 2 unsettled outbound bridges (verified in range):", 8.6, "B", NAVY)
         if not rec["mode2_outbound"]:
             self.write("None counted.", 8.2, "R", MUTED, indent=8.0)
         for m2 in rec["mode2_outbound"]:
@@ -274,6 +290,17 @@ class Layout:
                 font="R",
                 indent=8.0,
             )
+        if rec.get("mode2_unverified"):
+            self.y += 1.0
+            self.write("Mode 2 destination-unverified bridges (excluded from unsettled total):", 8.2, "B", WARN)
+            for u2 in rec["mode2_unverified"]:
+                self.paragraph(
+                    f"{u2['symbol']} from {u2['chain']}: {u2['units']} {u2['symbol']}  [DEST_UNVERIFIED]",
+                    size=8.0,
+                    font="R",
+                    color=WARN,
+                    indent=8.0,
+                )
 
         for lk in rec["linked_settlements"]:
             self.paragraph(
@@ -338,6 +365,11 @@ class Layout:
         self.section("Coverage Report and Wallet Control (EIP-191)")
         for name, net in sorted(evidence["networks"].items()):
             rows = [r for r in evidence["positions"] if r["chain"] == name]
+            reg_count = sum(not r.get("user_token") for r in rows)
+            user_count = sum(bool(r.get("user_token")) for r in rows)
+            tok_desc = f"{reg_count} registered bridge tokens" + (
+                f", {user_count} user-supplied" if user_count else ""
+            )
             total_slots = len(rows) * len(net["blocks"])
             read = sum(v.isdecimal() for r in rows for v in r["balances"].values())
             tag_used = net.get("head_tag", "finalized")
@@ -348,12 +380,12 @@ class Layout:
             ]
             self.paragraph(
                 f"{name} (chain {net['chain_id']}, status {net['status']}, head tag '{tag_used}'): "
-                f"{len(rows)} registered bridge tokens, {read}/{total_slots} balance reads  |  "
+                f"{tok_desc}, {read}/{total_slots} balance reads  |  "
                 + "  /  ".join(labels),
                 size=8.0,
                 font="R",
             )
-        issues = list(problems(evidence))
+        issues = list(problems(evidence, lines))
         archive = sum(code == "UNREAD_ARCHIVE_STATE" for _, code in issues)
         self.write(
             f"{len(evidence['receipts'])} receipts examined  |  {len(evidence['searches'])} destination range scans  "
@@ -414,6 +446,8 @@ class Layout:
                     color=MUTED,
                     indent=6.0,
                 )
+            if line.get("extra_token_hint"):
+                self.field("Suggested --extra-token flag", line["extra_token_hint"])
             if line.get("linked_exposure"):
                 self.field("Cross-mode deduplication link", f"Counted once in {line['linked_exposure']} (Mode 1); excluded from Mode 2.")
             if line.get("settled_sources"):

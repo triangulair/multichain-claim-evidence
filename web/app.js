@@ -1,11 +1,6 @@
 /* Client UI controller for multichain-claim-evidence (safe DOM APIs, zero innerHTML interpolation). */
 "use strict";
 
-const EXPLORERS = {
-  fantom: "https://ftmscan.com",
-  ethereum: "https://etherscan.io",
-};
-
 const state = {
   worker: null,
   reqId: 0,
@@ -15,6 +10,7 @@ const state = {
   verifyBundleName: "",
   verifyFixtureText: "",
   lastBundle: null,
+  explorers: {},
   pdfUrls: { build: null, demo: null },
 };
 
@@ -163,12 +159,13 @@ function statusBadgeClass(text) {
 }
 
 function explorerLink(chain, kind, value) {
-  const base = EXPLORERS[chain];
+  const base = state.explorers[chain];
   if (!base || !value || !/^0x[0-9a-fA-F]+$/.test(value)) return null;
   return `${base}/${kind}/${value}`;
 }
 
 function renderBundle(targetId, slot, res) {
+  if (res.explorers) state.explorers = res.explorers;
   const wrap = $(targetId);
   wrap.textContent = "";
 
@@ -200,8 +197,12 @@ function renderBundle(targetId, slot, res) {
   // KPI cards (non-additive)
   const m1 = res.reconciliation.mode1_positions || [];
   const m2 = res.reconciliation.mode2_outbound || [];
+  const m2Unv = res.reconciliation.mode2_unverified || [];
   const m1Text = m1.length ? m1.map((p) => `${p.reference_units} ${p.symbol} (${p.chain})`).join(" · ") : "None detected";
-  const m2Text = m2.length ? m2.map((p) => `${p.units} ${p.symbol} (${p.chain})`).join(" · ") : "None counted";
+  const m2Text = m2.length ? m2.map((p) => `${p.units} ${p.symbol} (${p.chain})`).join(" · ") : "None verified in range";
+  const m2Sub = m2Unv.length
+    ? `Unverified (not summed): ${m2Unv.map((p) => `${p.units} ${p.symbol} (${p.chain})`).join(" · ")}`
+    : "Non-additive · Verified in range · Never summed with Mode 1";
   const verdict = res.walletControl.verdict;
   const copyBtn = el("button", { className: "btn btn-sm", type: "button", textContent: "Copy", onclick: (e) => copyText(res.sha256, e.currentTarget) });
 
@@ -214,7 +215,7 @@ function renderBundle(targetId, slot, res) {
     el("div", { className: "kpi" }, [
       el("div", { className: "kpi-label", textContent: "Mode 2 · Unsettled Bridges" }),
       el("div", { className: "kpi-value", textContent: m2Text }),
-      el("div", { className: "kpi-sub", textContent: "Non-additive · Never summed with Mode 1" }),
+      el("div", { className: "kpi-sub", textContent: m2Sub }),
     ]),
     el("div", { className: "kpi" }, [
       el("div", { className: "kpi-label", textContent: "Canonical SHA-256 Digest" }),
@@ -356,6 +357,16 @@ function bindDropzone(zoneId, inputId, handler) {
   });
 }
 
+function resetVerifyResult() {
+  const badge = $("verify-overall-badge");
+  badge.className = "badge badge-neutral";
+  badge.textContent = "—";
+  const meta = $("verify-meta");
+  meta.classList.add("hidden");
+  meta.textContent = "";
+  $("verify-checklist").textContent = "";
+}
+
 function rememberLastBundle(res) {
   state.lastBundle = res;
   $("btn-use-last").classList.remove("hidden");
@@ -374,6 +385,7 @@ function init() {
   bindDropzone("verify-drop", "verify-file-input", async (files) => {
     const file = files && files[0];
     if (!file) return;
+    resetVerifyResult();
     state.verifyBundleText = await file.text();
     state.verifyBundleName = file.name;
     const chip = $("verify-file-chip");
@@ -396,6 +408,7 @@ function init() {
 
   $("btn-use-last").addEventListener("click", () => {
     if (!state.lastBundle) return;
+    resetVerifyResult();
     state.verifyBundleText = state.lastBundle.jsonText;
     state.verifyBundleName = `${state.lastBundle.claimRef}.json`;
     const chip = $("verify-file-chip");
@@ -489,6 +502,7 @@ function init() {
       setStatus("Choose a claim_evidence.json file first (or click Use Last Bundle).", "error");
       return;
     }
+    resetVerifyResult();
     const offlineMode = document.querySelector('input[name="verify-mode"]:checked').value === "offline";
     setBusy(true);
     try {

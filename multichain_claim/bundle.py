@@ -204,10 +204,11 @@ def verify(bundle: dict, urls: dict, fixture_path=None, report=print) -> bool:
     fresh = collect(scope, pools, Registry(scope["extras"]), frozen=evidence["networks"])
     actual = analyze(scope, fresh, Registry(scope["extras"]))
     ok = True
+    ok &= result(set(fresh) == set(evidence), "evidence keys")
     for group, rows in fresh.items():
-        ok &= result(canonical(rows) == canonical(evidence[group]), group)
+        ok &= result(group in evidence and canonical(rows) == canonical(evidence[group]), group)
     for index in range(max(len(actual), len(expected["lines"]))):
         ok &= result(actual[index:index + 1] == expected["lines"][index:index + 1], f"E-{index + 1:03d}")
-    for label, code in problems(fresh):
+    for label, code in problems(fresh, actual):
         ok &= result(False, label + " " + code)
     return result(bool(ok), "complete replay")

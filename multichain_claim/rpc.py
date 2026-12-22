@@ -83,6 +83,18 @@ class Endpoint:
         self.opener = request.build_opener(NoRedirect)
         self.next_request = 0.0
 
+    def _post(self, payload: bytes, headers: dict):
+        req = request.Request(self._url, payload, headers)
+        try:
+            with self.opener.open(req, timeout=self.timeout) as response:
+                raw = response.read(MAX_BYTES + 1)
+            return 200, raw, None
+        except error.HTTPError as exc:
+            code = exc.code
+            retry_after = (exc.headers or {}).get("Retry-After")
+            exc.close()
+            return code, b"", retry_after
+
     def __call__(self, method: str, params: list):
         if method not in METHODS:
             raise RpcError()
@@ -92,9 +104,16 @@ class Endpoint:
             time.sleep(max(0.0, self.next_request - time.monotonic()))
             self.next_request = time.monotonic() + self.min_interval
             try:
-                req = request.Request(self._url, payload, headers)
-                with self.opener.open(req, timeout=self.timeout) as response:
-                    raw = response.read(MAX_BYTES + 1)
+                status, raw, retry_after = self._post(payload, headers)
+                if status == 429 or 500 <= status < 600:
+                    if attempt < 2:
+                        delay = retry_delay(retry_after, attempt)
+                        self.next_request = time.monotonic() + delay
+                        if delay <= 30:
+                            continue
+                    raise RpcError()
+                if status < 200 or status >= 300:
+                    raise RpcError()
                 if len(raw) > MAX_BYTES:
                     raise RpcError()
                 data = json.loads(raw)
@@ -107,14 +126,8 @@ class Endpoint:
                         continue
                     raise RpcError(classify_error(data["error"]))
                 return data["result"]
-            except error.HTTPError as exc:
-                exc.close()
-                if attempt < 2 and (exc.code == 429 or 500 <= exc.code < 600):
-                    delay = retry_delay((exc.headers or {}).get("Retry-After"), attempt)
-                    self.next_request = time.monotonic() + delay
-                    if delay <= 30:
-                        continue
-                raise RpcError() from None
+            except RpcError:
+                raise
             except (OSError, HTTPException, ValueError, TypeError, KeyError, RecursionError):
                 raise RpcError() from None
         raise RpcError()

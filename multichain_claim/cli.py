@@ -97,24 +97,11 @@ def explorer(spec: str, chains: list):
 
 
 def _parse_range(spec: str) -> tuple:
-    """Accept both CHAIN:START:END and CHAIN:START-END."""
     parts = spec.split(":")
-    if len(parts) == 3:
-        name, start, end = parts
-    elif len(parts) == 2 and "-" in parts[1]:
-        name = parts[0]
-        start, end = parts[1].split("-", 1)
-    else:
+    if len(parts) != 3:
         raise ValueError("Invalid --dest-range")
+    name, start, end = parts
     return name, int(start, 0), int(end, 0)
-
-
-def _parse_dest_tx(spec: str) -> list:
-    """Accept CHAIN:0xDEST or 0xSOURCE=CHAIN:0xDEST."""
-    if "=" in spec:
-        _src, rest = spec.split("=", 1)
-        return transaction(rest)
-    return transaction(spec)
 
 
 def inputs(args) -> dict:
@@ -128,7 +115,7 @@ def inputs(args) -> dict:
     for spec in args.explorer_csv:
         txs.extend(explorer(spec, chains))
     ranges = [_parse_range(spec) for spec in args.dest_range]
-    dests = [_parse_dest_tx(spec) for spec in args.dest_tx]
+    dests = [transaction(spec) for spec in args.dest_tx]
     return normalize_scope(
         args.address,
         chains,
@@ -160,7 +147,7 @@ def export(folder: Path, bundle: dict):
     print("EIP-191", doc["wallet_control"]["verdict"])
     if doc["wallet_control"]["verdict"] == "NOT_PROVIDED" and doc["dataset"] == "rpc":
         print("ATTESTATION_MESSAGE", doc["wallet_control"]["message"])
-    for label, code in problems(doc["evidence"]):
+    for label, code in problems(doc["evidence"], doc["lines"]):
         print("INCOMPLETE", label, code)
 
 
@@ -183,7 +170,7 @@ def before_drain(pool: Pool, head: dict) -> dict:
     return block
 
 
-def diagnose(name: str, url: str) -> bool:
+def probe_endpoint(name: str, url: str) -> dict:
     start = time.monotonic()
     pool = Pool(name, peers=[Endpoint(url)])
     head_tag = CHAINS[name]["head_tag"]
@@ -211,8 +198,13 @@ def diagnose(name: str, url: str) -> bool:
         else:
             archive = exc.code
     ms = round((time.monotonic() - start) * 1000)
-    print(name, origin(url), cid, head, archive, ms, sep="\t")
-    return ok
+    return dict(chain=name, peer=origin(url), chainId=cid, head=head, archive=archive, ms=ms, ok=ok)
+
+
+def diagnose(name: str, url: str) -> bool:
+    row = probe_endpoint(name, url)
+    print(row["chain"], row["peer"], row["chainId"], row["head"], row["archive"], row["ms"], sep="\t")
+    return row["ok"]
 
 
 def main(argv=None) -> int:
@@ -223,7 +215,7 @@ def main(argv=None) -> int:
             export(args.out, bundle)
             return int(
                 bundle["manifest"]["wallet_control"]["verdict"] == "SIG_INVALID"
-                or bool(list(problems(bundle["manifest"]["evidence"])))
+                or bool(list(problems(bundle["manifest"]["evidence"], bundle["manifest"]["lines"])))
             )
         urls = overrides(args.rpc)
         if args.command == "doctor":

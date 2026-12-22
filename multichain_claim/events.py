@@ -2,7 +2,7 @@
 import re
 
 from .crypto import keccak256
-from .registry import hash32
+from .registry import ZERO, hash32
 from .rpc import quantity
 
 
@@ -77,7 +77,8 @@ def decode_log(log: dict, chain_id: int, registry):
             return None
         sender, receiver = [address_word(hash32(t)) for t in log["topics"][1:]]
         if (
-            registry.get(chain_id, receiver).get("role") != "mpc_vault"
+            sender != ZERO
+            and registry.get(chain_id, receiver).get("role") != "mpc_vault"
             and registry.get(chain_id, sender).get("role") != "bridge_token"
         ):
             return None
